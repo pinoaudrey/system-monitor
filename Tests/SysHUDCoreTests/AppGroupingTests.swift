@@ -144,6 +144,32 @@ final class AppGroupingTests: XCTestCase {
         XCTAssertEqual(AppGrouping.pinned(groups(cpu), to: &order, limit: 10).map(\.id), Array(1...10))
     }
 
+    func testPinnedNeverMovesAnExtraRowWhileNothingExits() {
+        var order: [Int32] = []
+        var cpu = Dictionary(uniqueKeysWithValues: (1...30).map { (Int32($0), Double(31 - $0)) })
+        _ = AppGrouping.pinned(groups(cpu), to: &order, limit: 10)
+        cpu[98] = 400
+        _ = AppGrouping.pinned(groups(cpu), to: &order, limit: 10)
+        cpu[99] = 300
+        XCTAssertEqual(AppGrouping.pinned(groups(cpu), to: &order, limit: 10).map(\.id), Array(1...10) + [98, 99])
+
+        cpu[98] = 0
+        XCTAssertEqual(AppGrouping.pinned(groups(cpu), to: &order, limit: 10).map(\.id), Array(1...10) + [98, 99])
+        cpu[98] = 22.5
+        XCTAssertEqual(AppGrouping.pinned(groups(cpu), to: &order, limit: 10).map(\.id), Array(1...10) + [98, 99])
+    }
+
+    func testPinnedStopsAtTwiceTheLimit() {
+        var order: [Int32] = []
+        var cpu = Dictionary(uniqueKeysWithValues: (1...30).map { (Int32($0), Double(31 - $0)) })
+        _ = AppGrouping.pinned(groups(cpu), to: &order, limit: 10)
+        for id in Int32(100)..<112 {
+            cpu[id] = Double(id) * 10
+            _ = AppGrouping.pinned(groups(cpu), to: &order, limit: 10)
+        }
+        XCTAssertEqual(AppGrouping.pinned(groups(cpu), to: &order, limit: 10).map(\.id), Array(1...10) + Array(100..<110))
+    }
+
     func testPinnedFillsTheSlotOfAVanishedGroup() {
         var order: [Int32] = []
         var cpu = Dictionary(uniqueKeysWithValues: (1...30).map { (Int32($0), Double(31 - $0)) })
