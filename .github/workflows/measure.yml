@@ -10,7 +10,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - name: Gates
         run: |
-          git worktree add ../old origin/main; git worktree add ../new c339fb39526267c6ec9d07a653ab60f8512a78d6; git worktree add ../nap d96f9c105b3d3ecad8abaaa10492d29f20e1a105
+          git worktree add ../old origin/main; git worktree add ../new 7011b5b531f9d11efd9fb687731341f5ad34b468; git worktree add ../nap d96f9c105b3d3ecad8abaaa10492d29f20e1a105
           set +e; bad=0
           for v in new nap; do
             cd ../$v
