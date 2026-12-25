@@ -161,7 +161,7 @@ final class Monitor: ObservableObject {
 
     private func updateDisplayGroups() {
         let sorted = AppGrouping.groups(from: processes, sortByMemory: sortByMemory)
-        displayGroups = Array(AppGrouping.pinned(sorted, to: &pinnedOrder).prefix(10))
+        displayGroups = AppGrouping.pinned(sorted, to: &pinnedOrder, limit: 10)
     }
 
     private func refreshLabel() {
