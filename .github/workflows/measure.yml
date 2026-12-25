@@ -8,34 +8,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
-      - name: Test the fix
+      - name: Gates
         run: |
-          sw_vers; swift --version; sysctl -n hw.ncpu
-          git worktree add ../old origin/main; git worktree add ../new 2c4fa8a329c9d000607be5feb038c2362ebdc96c
-          cd ../new
-          set +e
-          swift test > t.log 2>&1; e=$?; grep -E 'error|failed|warning:|Executed' t.log; echo "EXIT swift test (fix) $e"
-          swift run SysHUD --sample > s.log 2>&1; r=$?; head -3 s.log | grep CPU; echo "EXIT sample (fix) $r"
-          ./make-app.sh > m.log 2>&1; m=$?; tail -1 m.log; echo "EXIT make-app (fix) $m"
-          [ $e = 0 ] && [ $r = 0 ] && [ $m = 0 ]
-      - name: Build both with the bench overlay
-        run: |
-          for v in old new; do
-            cp bench/Bench.swift ../$v/Sources/SysHUD/; python3 bench/overlay.py ../$v
+          git worktree add ../old origin/main; git worktree add ../new c339fb39526267c6ec9d07a653ab60f8512a78d6; git worktree add ../nap d96f9c105b3d3ecad8abaaa10492d29f20e1a105
+          set +e; bad=0
+          for v in new nap; do
+            cd ../$v
+            swift test > t.log 2>&1; e=$?; grep -E 'error:|failed|warning:' t.log; grep Executed t.log | tail -1; echo "EXIT swift test ($v) $e"
+            swift run SysHUD --sample > s.log 2>&1; r=$?; echo "EXIT sample ($v) $r"
+            ./make-app.sh > m.log 2>&1; m=$?; echo "EXIT make-app ($v) $m"
+            [ $e = 0 ] && [ $r = 0 ] && [ $m = 0 ] || bad=1
           done
-          (cd ../old && swift build -c release 2>&1 | grep -E 'error|Compiling|Complete' | tail -3)
-          (cd ../new && swift build -c release -Xswiftc -DNEW 2>&1 | grep -E 'error|Compiling|Complete' | tail -3)
-      - name: Micro bench
-        run: for v in old new old new; do echo "== $v"; ../$v/.build/release/SysHUD --bench; done
-      - name: Closed panel CPU, both apps for 90 s, two rounds
+          exit $bad
+      - name: Build with the overlay
         run: |
-          for order in "old new" "new old"; do
-            pids=""
-            for v in $order; do ../$v/.build/release/SysHUD > /dev/null 2>&1 & pids="$pids $!"; done
-            sleep 10; echo "order $order"; ps -o pid,cputime,rss -p "$(echo $pids | tr ' ' ,)"
-            sleep 90; ps -o pid,cputime,rss -p "$(echo $pids | tr ' ' ,)"
-            kill $pids; wait || true
+          for v in old new nap; do
+            cp bench/Bench.swift ../$v/Sources/SysHUD/; python3 bench/overlay.py ../$v
+            (cd ../$v && swift build -c release 2>&1 | grep -E 'error|Complete' | tail -3)
+          done
+      - name: Closed panel CPU by variant
+        run: |
+          for round in 1 2; do
+            for x in old: new: new:nolabel new:cache new:noprobe new:paused; do
+              v=${x%%:*}; NAME=$round:$x VARIANT=${x#*:} SECS=90 ../$v/.build/release/SysHUD &
+            done; wait
           done
       - name: Live panel open
-        if: always()
-        run: for v in old new; do echo "== $v"; LIVE=1 ../$v/.build/release/SysHUD 2>&1 | grep LIVE; done
+        run: LIVE=1 ../new/.build/release/SysHUD 2>&1 | grep LIVE
+      - name: Displays asleep
+        run: |
+          NAME=awake:nap SECS=60 ../nap/.build/release/SysHUD &
+          NAME=awake:old SECS=60 ../old/.build/release/SysHUD & wait
+          pmset displaysleepnow; echo "pmset exit $?"
+          NAME=asleep:nap SECS=60 ../nap/.build/release/SysHUD &
+          NAME=asleep:old SECS=60 ../old/.build/release/SysHUD & wait

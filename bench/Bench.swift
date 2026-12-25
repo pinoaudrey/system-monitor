@@ -87,3 +87,30 @@ enum Live {
         at(39) { kid.terminate(); exit(0) }
     }
 }
+
+enum Var {
+    static let v = ProcessInfo.processInfo.environment["VARIANT"] ?? ""
+    static var sets = 0
+    static var cache: [String: NSImage] = [:]
+    static func image(title: String, hot: Bool) -> NSImage? {
+        sets += 1
+        if v == "nolabel" { return nil }
+        if v == "cache" {
+            if let i = cache["\(title)\(hot)"] { return i }
+            let i = MenuBarLabel.image(title: title, hot: hot); cache["\(title)\(hot)"] = i; return i
+        }
+        return MenuBarLabel.image(title: title, hot: hot)
+    }
+    static func start() {
+        guard let name = ProcessInfo.processInfo.environment["NAME"] else { return }
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let secs = Double(ProcessInfo.processInfo.environment["SECS"] ?? "90")!
+        var c: UInt64 = 0, n = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { c = cpuNs(); n = sets }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8 + secs) {
+            print(String(format: "APP %@ cpu_ms=%.1f over_s=%.0f label_redraws=%d displays_asleep=%d",
+                name, Double(cpuNs() - c) / 1e6, secs, sets - n, CGDisplayIsAsleep(CGMainDisplayID())))
+            exit(0)
+        }
+    }
+}
