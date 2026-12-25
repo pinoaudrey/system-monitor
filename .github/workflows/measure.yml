@@ -1,0 +1,41 @@
+name: compute-measure-tmp
+on: { push: { branches: [compute-measure-tmp] } }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Test the fix
+        run: |
+          sw_vers; swift --version; sysctl -n hw.ncpu
+          git worktree add ../old origin/main; git worktree add ../new 2c4fa8a329c9d000607be5feb038c2362ebdc96c
+          cd ../new
+          set +e
+          swift test > t.log 2>&1; e=$?; grep -E 'error|failed|warning:|Executed' t.log; echo "EXIT swift test (fix) $e"
+          swift run SysHUD --sample > s.log 2>&1; r=$?; head -3 s.log | grep CPU; echo "EXIT sample (fix) $r"
+          ./make-app.sh > m.log 2>&1; m=$?; tail -1 m.log; echo "EXIT make-app (fix) $m"
+          [ $e = 0 ] && [ $r = 0 ] && [ $m = 0 ]
+      - name: Build both with the bench overlay
+        run: |
+          for v in old new; do
+            cp bench/Bench.swift ../$v/Sources/SysHUD/; python3 bench/overlay.py ../$v
+          done
+          (cd ../old && swift build -c release 2>&1 | grep -E 'error|Compiling|Complete' | tail -3)
+          (cd ../new && swift build -c release -Xswiftc -DNEW 2>&1 | grep -E 'error|Compiling|Complete' | tail -3)
+      - name: Micro bench
+        run: for v in old new old new; do echo "== $v"; ../$v/.build/release/SysHUD --bench; done
+      - name: Closed panel CPU, both apps for 90 s, two rounds
+        run: |
+          for order in "old new" "new old"; do
+            pids=""
+            for v in $order; do ../$v/.build/release/SysHUD > /dev/null 2>&1 & pids="$pids $!"; done
+            sleep 10; echo "order $order"; ps -o pid,cputime,rss -p "$(echo $pids | tr ' ' ,)"
+            sleep 90; ps -o pid,cputime,rss -p "$(echo $pids | tr ' ' ,)"
+            kill $pids; wait || true
+          done
+      - name: Live panel open
+        if: always()
+        run: for v in old new; do echo "== $v"; LIVE=1 ../$v/.build/release/SysHUD 2>&1 | grep LIVE; done
