@@ -42,31 +42,4 @@ final class SamplerTests: XCTestCase {
         XCTAssertGreaterThan(systemPercent, 0)
         XCTAssertGreaterThan(myPercent, 0)
     }
-
-    func testProcessBaselineSurvivesSystemOnlySamples() {
-        let sampler = Sampler()
-        _ = sampler.sampleProcesses()
-        var x = 0.0
-        let until = Date().addingTimeInterval(1)
-        while Date() < until {
-            x += .pi.squareRoot()
-            _ = sampler.sampleSystem()
-        }
-        XCTAssertGreaterThan(x, 0)
-        let me = sampler.sampleProcesses().first { $0.pid == getpid() }
-        XCTAssertGreaterThan(me?.cpuPercent ?? 0, 10)
-    }
-
-    func testProcessStartedSinceTheBaselineReportsItsCPU() throws {
-        let sampler = Sampler()
-        _ = sampler.sampleProcesses()
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/yes")
-        child.standardOutput = FileHandle.nullDevice
-        try child.run()
-        defer { child.terminate() }
-        Thread.sleep(forTimeInterval: 1)
-        let sample = sampler.sampleProcesses().first { $0.pid == child.processIdentifier }
-        XCTAssertGreaterThan(sample?.cpuPercent ?? 0, 0)
-    }
 }

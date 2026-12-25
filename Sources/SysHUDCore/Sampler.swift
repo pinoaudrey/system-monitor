@@ -11,9 +11,7 @@ private func responsibility_get_pid_responsible_for_pid(_ pid: pid_t) -> pid_t
 
 /// Samples system-wide CPU/memory and per-process CPU/memory.
 /// Stateful: CPU percentages are deltas against the previous call, so the
-/// first sample() reports 0% CPU everywhere. The system and process halves
-/// keep separate baselines, so they can run at different rates.
-/// Not thread-safe; call from one queue.
+/// first sample() reports 0% CPU everywhere. Not thread-safe; call from one queue.
 public final class Sampler {
     /// Facts about a pid that cannot change while it lives, looked up once
     /// and carried forward. A nil uid means the lookup failed (e.g. a race
@@ -26,7 +24,7 @@ public final class Sampler {
 
     private var prevHostTicks: (busy: UInt64, total: UInt64)?
     private var prevProcCPUNs: [Int32: UInt64] = [:]
-    private var prevProcSampleAt: UInt64 = 0
+    private var prevSampleAt: UInt64 = 0
     private var identityCache: [Int32: ProcIdentity] = [:]
     private let myUID = getuid()
     private let timebase: mach_timebase_info_data_t = {
@@ -38,11 +36,9 @@ public final class Sampler {
     public init() {}
 
     public func sample() -> (system: SystemSample, processes: [ProcessSample]) {
-        (sampleSystem(), sampleProcesses())
-    }
+        let now = mach_absolute_time()
+        let wallNsDelta = prevSampleAt == 0 ? 0 : machToNs(now &- prevSampleAt)
 
-    /// Host CPU and memory only: a few syscalls, whatever the process count.
-    public func sampleSystem() -> SystemSample {
         var system = SystemSample()
         if let ticks = hostTicks() {
             if let prev = prevHostTicks {
@@ -54,14 +50,6 @@ public final class Sampler {
             prevHostTicks = ticks
         }
         system.usedMemory = usedMemory()
-        return system
-    }
-
-    /// Reads every process. CPU percentages are averages since the previous
-    /// call of this method, however long ago that was.
-    public func sampleProcesses() -> [ProcessSample] {
-        let now = mach_absolute_time()
-        let wallNsDelta = prevProcSampleAt == 0 ? 0 : machToNs(now &- prevProcSampleAt)
 
         var processes: [ProcessSample] = []
         var nextProcCPUNs: [Int32: UInt64] = [:]
@@ -71,12 +59,8 @@ public final class Sampler {
             let cpuNs = machToNs(usage.cpuMach)
             nextProcCPUNs[pid] = cpuNs
             var percent = 0.0
-            if wallNsDelta > 0, let delta = CPUMath.processDelta(
-                cpuNs: cpuNs,
-                previousNs: prevProcCPUNs[pid],
-                startedSincePrevious: usage.startMach > prevProcSampleAt
-            ) {
-                percent = CPUMath.processPercent(cpuNsDelta: delta, wallNsDelta: wallNsDelta)
+            if wallNsDelta > 0, let prev = prevProcCPUNs[pid], cpuNs >= prev {
+                percent = CPUMath.processPercent(cpuNsDelta: cpuNs - prev, wallNsDelta: wallNsDelta)
             }
             let cached = identityCache[pid]
             let identity = ProcIdentity(
@@ -96,8 +80,8 @@ public final class Sampler {
         }
         prevProcCPUNs = nextProcCPUNs
         identityCache = nextIdentityCache
-        prevProcSampleAt = now
-        return processes
+        prevSampleAt = now
+        return (system, processes)
     }
 
     private func machToNs(_ t: UInt64) -> UInt64 {
@@ -151,7 +135,7 @@ public final class Sampler {
         return pids.prefix(Int(filled)).filter { $0 > 0 }
     }
 
-    private func rusage(_ pid: Int32) -> (cpuMach: UInt64, footprint: UInt64, startMach: UInt64)? {
+    private func rusage(_ pid: Int32) -> (cpuMach: UInt64, footprint: UInt64)? {
         var info = rusage_info_current()
         let ok = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -159,7 +143,7 @@ public final class Sampler {
             }
         }
         guard ok else { return nil }
-        return (info.ri_user_time &+ info.ri_system_time, info.ri_phys_footprint, info.ri_proc_start_abstime)
+        return (info.ri_user_time &+ info.ri_system_time, info.ri_phys_footprint)
     }
 
     private func lookupName(_ pid: Int32) -> String {

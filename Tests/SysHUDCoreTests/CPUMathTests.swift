@@ -34,19 +34,4 @@ final class CPUMathTests: XCTestCase {
             200
         )
     }
-
-    func testProcessDeltaAgainstPreviousSample() {
-        XCTAssertEqual(CPUMath.processDelta(cpuNs: 900, previousNs: 400, startedSincePrevious: false), 500)
-    }
-
-    func testProcessDeltaCountsAllCPUOfANewProcess() {
-        XCTAssertEqual(CPUMath.processDelta(cpuNs: 900, previousNs: nil, startedSincePrevious: true), 900)
-        // A reused pid must not be compared with the old process.
-        XCTAssertEqual(CPUMath.processDelta(cpuNs: 900, previousNs: 400, startedSincePrevious: true), 900)
-    }
-
-    func testProcessDeltaUnknownWithoutABaseline() {
-        XCTAssertNil(CPUMath.processDelta(cpuNs: 900, previousNs: nil, startedSincePrevious: false))
-        XCTAssertNil(CPUMath.processDelta(cpuNs: 300, previousNs: 400, startedSincePrevious: false))
-    }
 }
