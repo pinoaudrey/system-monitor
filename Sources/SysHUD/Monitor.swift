@@ -62,7 +62,11 @@ final class Monitor: ObservableObject {
 
     init() {
         tick()
-        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            // Nobody can see the label or the panel while every display sleeps.
+            guard DisplaySleepProbe.canShowLabel() else { return }
+            self?.tick()
+        }
         t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)
         timer = t
