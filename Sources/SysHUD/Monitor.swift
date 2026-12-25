@@ -57,7 +57,6 @@ final class Monitor: ObservableObject {
 
     private var lastLabel: LabelState?
 
-    private static let tickInterval: TimeInterval = 2
     private let sampler = Sampler()
     private let queue = DispatchQueue(label: "syshud.sampler", qos: .utility)
     private var timer: Timer?
@@ -67,7 +66,7 @@ final class Monitor: ObservableObject {
 
     init() {
         tick()
-        let t = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -186,8 +185,9 @@ final class Monitor: ObservableObject {
             panelOpen: true,
             now: ProcessInfo.processInfo.systemUptime
         ) else { return }
-        // Keeps the next tick a full interval away, so its delta is not noise.
-        timer?.fireDate = Date(timeIntervalSinceNow: Self.tickInterval)
+        // This sample averages since the last baseline, so follow it soon with
+        // a short-window one, but not so soon that the delta is noise.
+        timer?.fireDate = Date(timeIntervalSinceNow: 1)
         queue.async { [weak self] in
             guard let self else { return }
             let processes = self.sampler.sampleProcesses()
