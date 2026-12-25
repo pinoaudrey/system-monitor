@@ -42,19 +42,26 @@ public enum AppGrouping {
             : groups.sorted { $0.cpuPercent > $1.cpuPercent }
     }
 
-    /// Reorders `groups` to match `order` so panel rows hold still between
-    /// ticks: ids already in `order` keep their slot, new ids append in
-    /// their sorted rank and join `order`. Vanished ids stay in `order` and
+    /// The rows to show, in an order that holds still between ticks, so no
+    /// row moves under a click on its kill button.
+    ///
+    /// The first `limit` groups fill the list and keep their slots. A group
+    /// that climbs into the top half of the ranking later joins below them,
+    /// and shows for as long as it ranks in the top `limit`. The gap between
+    /// the two ranks stops a group at the edge from coming and going. So the
+    /// list holds at most twice `limit` rows. Vanished ids stay in `order` and
     /// reclaim their slot if the app returns.
-    public static func pinned(_ groups: [AppGroup], to order: inout [Int32]) -> [AppGroup] {
+    public static func pinned(_ groups: [AppGroup], to order: inout [Int32], limit: Int) -> [AppGroup] {
         let byId = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
-        var result = order.compactMap { byId[$0] }
+        var live = order.compactMap { byId[$0] }
         let known = Set(order)
-        for group in groups where !known.contains(group.id) {
-            result.append(group)
+        for (rank, group) in groups.enumerated() where !known.contains(group.id) {
+            guard live.count < limit || rank < limit / 2 else { break }
+            live.append(group)
             order.append(group.id)
         }
-        return result
+        let top = Set(groups.prefix(limit).map(\.id))
+        return live.prefix(limit) + live.dropFirst(limit).filter { top.contains($0.id) }
     }
 
     private static func sorted(_ members: [ProcessSample], byMemory: Bool) -> [ProcessSample] {
