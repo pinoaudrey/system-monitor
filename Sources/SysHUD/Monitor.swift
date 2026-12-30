@@ -23,9 +23,12 @@ final class Monitor: ObservableObject {
     private(set) var processes: [ProcessSample] = []
     /// What the panel shows: top groups in a pinned order, so rows don't
     /// jump between the user's glance and their click on a kill button.
-    /// The pin resets while the panel is closed and on a sort change.
+    /// The pin resets on each closed-panel process sample, when the panel
+    /// opens, and on a sort change.
     private(set) var displayGroups: [AppGroup] = []
     private var pinnedOrder: [Int32] = []
+    private var panelOpen = false
+    private var processGate = ProcessSampleGate()
 
     @Published var sortByMemory = false {
         didSet {
@@ -59,6 +62,7 @@ final class Monitor: ObservableObject {
     private var timer: Timer?
     private var retryTimer: Timer?
     private var screenObserver: NSObjectProtocol?
+    private var panelObservers: [NSObjectProtocol] = []
 
     init() {
         tick()
@@ -66,6 +70,18 @@ final class Monitor: ObservableObject {
         t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)
         timer = t
+
+        // Either event can announce an open: a click makes the panel key, an
+        // accessibility press only makes it visible. The tick is the backstop.
+        panelObservers = [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didChangeOcclusionStateNotification,
+        ].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self, let window = note.object as? NSWindow, Self.isPanel(window) else { return }
+                self.panelVisibilityChanged(to: window.isVisible, repin: true)
+            }
+        }
 
         // Re-expansion is deliberately rare: a topology change or this slow
         // timer, never every sample tick (see AutoCompactMachine).
@@ -83,6 +99,7 @@ final class Monitor: ObservableObject {
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        panelObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // Kept deliberately narrow: every point of width raises the chance the
@@ -132,21 +149,59 @@ final class Monitor: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
+    /// Runs on the main thread. The label needs only the system sample; the
+    /// far more expensive process sample follows `processGate`.
     private func tick() {
+        let wantsProcesses = processGate.shouldSample(
+            panelOpen: panelOpen,
+            now: ProcessInfo.processInfo.systemUptime
+        )
         queue.async { [weak self] in
             guard let self else { return }
-            let (system, processes) = self.sampler.sample()
+            let system = self.sampler.sampleSystem()
+            let processes = wantsProcesses ? self.sampler.sampleProcesses() : nil
             DispatchQueue.main.async {
                 let panelVisible = self.panelWindowVisible()
                 if panelVisible { self.objectWillChange.send() }
                 self.system = system
-                self.processes = processes
-                if !panelVisible { self.pinnedOrder = [] }
-                self.updateDisplayGroups()
+                if let processes { self.apply(processes, repin: !panelVisible) }
                 self.probeIfNeeded()
                 self.refreshLabel()
+                // No repin: the user may have been looking at the rows for a
+                // whole tick, and a row must not move under a kill click.
+                self.panelVisibilityChanged(to: panelVisible, repin: false)
             }
         }
+    }
+
+    /// On an open, replaces the slow closed-panel sample at once instead of
+    /// at the next tick.
+    private func panelVisibilityChanged(to visible: Bool, repin: Bool) {
+        guard visible != panelOpen else { return }
+        panelOpen = visible
+        guard visible else { return }
+        objectWillChange.send()
+        guard processGate.shouldSample(
+            panelOpen: true,
+            now: ProcessInfo.processInfo.systemUptime
+        ) else { return }
+        // This sample averages since the last baseline, so follow it soon with
+        // a short-window one, but not so soon that the delta is noise.
+        timer?.fireDate = Date(timeIntervalSinceNow: 1)
+        queue.async { [weak self] in
+            guard let self else { return }
+            let processes = self.sampler.sampleProcesses()
+            DispatchQueue.main.async {
+                self.objectWillChange.send()
+                self.apply(processes, repin: repin)
+            }
+        }
+    }
+
+    private func apply(_ processes: [ProcessSample], repin: Bool) {
+        self.processes = processes
+        if repin { pinnedOrder = [] }
+        updateDisplayGroups()
     }
 
     /// The dropdown's window exists only after the first open and reports
@@ -154,9 +209,11 @@ final class Monitor: ObservableObject {
     /// onAppear/onDisappear don't re-fire per open on a MenuBarExtra window,
     /// so this is the reliable signal.
     private func panelWindowVisible() -> Bool {
-        NSApp.windows.contains {
-            $0.isVisible && String(describing: type(of: $0)).hasPrefix("MenuBarExtraWindow")
-        }
+        NSApp.windows.contains { $0.isVisible && Self.isPanel($0) }
+    }
+
+    private static func isPanel(_ window: NSWindow) -> Bool {
+        String(describing: type(of: window)).hasPrefix("MenuBarExtraWindow")
     }
 
     private func updateDisplayGroups() {

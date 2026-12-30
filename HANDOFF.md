@@ -74,7 +74,9 @@ SwiftPM, two targets plus tests. Core is UI-free and unit-tested.
   queue, kill action (SIGTERM, option-click SIGKILL). Per-tick data stays
   unpublished while the panel is closed; the label renders through a
   separate LabelModel that updates only when the title or heat changes,
-  so an idle tick costs no SwiftUI layout.
+  so an idle tick costs no SwiftUI layout. A closed-panel tick reads only
+  host CPU and memory; processes are read about every 10s as a CPU baseline
+  (`ProcessSampleGate`), at once when the panel opens, then every tick.
 - `Sources/SysHUD/HUDView.swift`: dropdown panel, grouped rows with
   disclosure.
 - `make-app.sh`: release build, .app bundle, ad-hoc codesign.
