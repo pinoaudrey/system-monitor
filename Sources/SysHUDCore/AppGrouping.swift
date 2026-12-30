@@ -42,19 +42,30 @@ public enum AppGrouping {
             : groups.sorted { $0.cpuPercent > $1.cpuPercent }
     }
 
-    /// Reorders `groups` to match `order` so panel rows hold still between
-    /// ticks: ids already in `order` keep their slot, new ids append in
-    /// their sorted rank and join `order`. Vanished ids stay in `order` and
-    /// reclaim their slot if the app returns.
-    public static func pinned(_ groups: [AppGroup], to order: inout [Int32]) -> [AppGroup] {
+    /// The rows to show. A row moves only when an app exits or returns, so a
+    /// click on a kill button hits the row it was aimed at.
+    ///
+    /// The first `limit` groups fill the list and keep their slots. A group
+    /// that climbs into the top half of the ranking later joins at the end,
+    /// up to twice `limit` rows. Extra rows leave only from the end, once
+    /// they rank below `limit`, and must climb to the top half to join again,
+    /// so a group at the edge does not come and go. Vanished ids stay in
+    /// `order` and reclaim their slot if the app returns.
+    public static func pinned(_ groups: [AppGroup], to order: inout [Int32], limit: Int) -> [AppGroup] {
         let byId = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
-        var result = order.compactMap { byId[$0] }
+        var live = order.compactMap { byId[$0] }
         let known = Set(order)
-        for group in groups where !known.contains(group.id) {
-            result.append(group)
+        for (rank, group) in groups.enumerated() where !known.contains(group.id) {
+            guard live.count < limit || (rank < limit / 2 && live.count < limit * 2) else { break }
+            live.append(group)
             order.append(group.id)
         }
-        return result
+        let top = Set(groups.prefix(limit).map(\.id))
+        while live.count > limit, let last = live.last, !top.contains(last.id) {
+            live.removeLast()
+            order.removeAll { $0 == last.id }
+        }
+        return live
     }
 
     private static func sorted(_ members: [ProcessSample], byMemory: Bool) -> [ProcessSample] {
